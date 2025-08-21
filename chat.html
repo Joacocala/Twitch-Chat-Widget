@@ -1,0 +1,286 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Twitch Chat Widget</title>
+    <style>
+        /* Define una fuente moderna y fácil de leer */
+        @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;700&display=swap');
+
+        /* Estilos generales para el cuerpo y el contenedor del chat */
+        body {
+            background-color: transparent;
+            overflow: hidden; /* Oculta cualquier barra de desplazamiento en OBS */
+            margin: 0;
+            padding: 15px; /* Más padding para que el chat no toque los bordes */
+            font-family: 'Inter', sans-serif;
+            color: #E0E0E0; /* Color de texto más suave */
+            text-shadow: 1px 1px 2px rgba(0, 0, 0, 0.7);
+            display: flex;
+            align-items: flex-end; /* Alinea los mensajes al final del contenedor */
+            justify-content: flex-start;
+            height: 100vh;
+            width: 100vw;
+            box-sizing: border-box;
+        }
+
+        #chat-container {
+            display: flex;
+            flex-direction: column;
+            width: 100%;
+            height: auto;
+            max-height: 100%;
+            overflow-y: hidden;
+            padding-bottom: 20px;
+        }
+
+        /* Mensaje de estado inicial para el usuario */
+        #status-message {
+            text-align: center;
+            font-size: 1.2rem;
+            opacity: 0.7;
+            margin-bottom: 20px;
+        }
+
+        /* Estilo para cada mensaje con un fondo moderno */
+        .message {
+            display: flex;
+            align-items: flex-start;
+            margin-bottom: 12px;
+            padding: 12px 16px;
+            background-color: rgba(25, 25, 25, 0.7); /* Fondo semi-transparente oscuro */
+            border-radius: 12px; /* Bordes redondeados */
+            box-shadow: 0 4px 6px rgba(0, 0, 0, 0.3); /* Sombra para profundidad */
+            animation: slide-in 0.5s ease-out;
+            opacity: 1;
+            transition: opacity 1s linear;
+        }
+
+        /* Animación para que los mensajes aparezcan desde abajo */
+        @keyframes slide-in {
+            from {
+                transform: translateY(20px);
+                opacity: 0;
+            }
+            to {
+                transform: translateY(0);
+                opacity: 1;
+            }
+        }
+
+        /* Estilo para los mensajes que van a desaparecer */
+        .message.fading {
+            opacity: 0;
+        }
+
+        /* Estilo para el nombre de usuario */
+        .username {
+            font-weight: 700;
+            margin-right: 8px;
+            white-space: nowrap; /* Evita que el nombre de usuario se divida */
+        }
+
+        /* Estilos de badges o insignias (mod, sub, etc.) */
+        .badge {
+            margin-right: 5px;
+            font-size: 1rem;
+            vertical-align: middle;
+            text-shadow: none; /* Quita la sombra de texto para los emojis */
+            filter: drop-shadow(0 1px 1px rgba(0,0,0,0.5));
+        }
+
+        /* Estilo para el texto del mensaje */
+        .text {
+            word-wrap: break-word; /* Permite que el texto se ajuste al contenedor */
+        }
+
+        /* Colores para diferentes roles */
+        .mod { color: #00ADAD; }
+        .subscriber { color: #53BF01; }
+        .vip { color: #BF01BF; }
+        .streamer { color: #E70000; }
+        .user { color: #FFFFFF; } /* Color blanco para usuarios normales */
+
+    </style>
+</head>
+<body>
+
+    
+    <div id="chat-container">
+        <div id="status-message"></div>
+    </div>
+
+    <script>
+        
+        const channelName = "";  // coloca tu usuario de twitch (el nombre de tu canal)
+
+        
+        const messageDuration = 60; // Cambia el tiempo de permanencia del mensaje en pantalla
+
+        
+        const chatContainer = document.getElementById('chat-container');
+        const statusMessage = document.getElementById('status-message');
+        
+        let ws;
+
+        function connectToTwitch() {
+            if (channelName === "" || !channelName) {
+                statusMessage.textContent = "¡Error! Por favor, edita el código y agrega el nombre de tu canal de Twitch.";
+                statusMessage.style.color = "red";
+                return;
+            }
+
+            ws = new WebSocket('wss://irc-ws.chat.twitch.tv:443');
+
+            ws.onopen = () => {
+                console.log("Conectado al servidor de Twitch.");
+                statusMessage.textContent = "Conectado. Esperando mensajes...";
+                ws.send('CAP REQ :twitch.tv/tags twitch.tv/commands');
+                ws.send('PASS oauth:dummy');
+                ws.send('NICK justinfan123');
+                ws.send(`JOIN #${channelName.toLowerCase()}`);
+            };
+
+            ws.onmessage = (event) => {
+                const lines = event.data.split('\r\n');
+                lines.forEach(line => {
+                    if (line.includes('PRIVMSG')) {
+                        if (statusMessage) {
+                            statusMessage.remove();
+                        }
+                        const messageData = parseMessage(line);
+                        if (messageData) {
+                            displayMessage(messageData);
+                        }
+                    }
+                });
+            };
+
+            ws.onclose = () => {
+                console.warn("Desconectado de Twitch. Reintentando en 5 segundos...");
+                statusMessage.textContent = "Desconectado. Reintentando...";
+                chatContainer.appendChild(statusMessage);
+                setTimeout(connectToTwitch, 5000);
+            };
+
+            ws.onerror = (error) => {
+                console.error('Error del WebSocket:', error);
+                statusMessage.textContent = "Error de conexión. Revisa tu conexión a internet.";
+                statusMessage.style.color = "red";
+                chatContainer.appendChild(statusMessage);
+            };
+        }
+
+       
+        function parseMessage(message) {
+            const parts = message.split(';');
+            const tags = {};
+            parts.forEach(part => {
+                const [key, value] = part.split('=');
+                tags[key] = value;
+            });
+
+          
+            const [prefix, command, channel, ...rest] = message.split(' ');
+            const username = prefix.split('!')[0].substring(1);
+            const text = rest.slice(1).join(' ').substring(1);
+
+            return {
+                username: tags['display-name'] || username,
+                text: text,
+                badges: tags['badges'],
+                color: tags['color'],
+                isMod: tags['mod'] === '1',
+                isSubscriber: tags['subscriber'] === '1',
+                isVip: tags['vip'] === '1',
+                isStreamer: tags['broadcaster'] === '1',
+            };
+        }
+
+       
+        function displayMessage(data) {
+            const messageElement = document.createElement('div');
+            messageElement.className = 'message';
+
+            
+            let roleClass = 'user';
+            if (data.isStreamer) {
+                roleClass = 'streamer';
+            } else if (data.isMod) {
+                roleClass = 'mod';
+            } else if (data.isVip) {
+                roleClass = 'vip';
+            } else if (data.isSubscriber) {
+                roleClass = 'subscriber';
+            }
+
+            const usernameSpan = document.createElement('span');
+            usernameSpan.className = `username ${roleClass}`;
+            usernameSpan.textContent = data.username + ':';
+            if (data.color) {
+                usernameSpan.style.color = data.color;
+            }
+
+            const textSpan = document.createElement('span');
+            textSpan.className = 'text';
+            textSpan.textContent = data.text;
+
+            
+            const badgesDiv = document.createElement('div');
+            badgesDiv.className = 'badges';
+            if (data.badges) {
+                const badgeList = data.badges.split(',');
+                badgeList.forEach(badge => {
+                    const [badgeName, version] = badge.split('/');
+                    if (badgeName === 'moderator') {
+                         const modBadge = document.createElement('span');
+                         modBadge.textContent = '🛡️';
+                         modBadge.title = 'Moderador';
+                         modBadge.className = 'badge';
+                         badgesDiv.appendChild(modBadge);
+                    } else if (badgeName === 'subscriber') {
+                         const subBadge = document.createElement('span');
+                         subBadge.textContent = '🌟';
+                         subBadge.title = 'Suscriptor';
+                         subBadge.className = 'badge';
+                         badgesDiv.appendChild(subBadge);
+                    } else if (badgeName === 'vip') {
+                         const vipBadge = document.createElement('span');
+                         vipBadge.textContent = '💎';
+                         vipBadge.title = 'VIP';
+                         vipBadge.className = 'badge';
+                         badgesDiv.appendChild(vipBadge);
+                    } else if (badgeName === 'broadcaster') {
+                         const streamerBadge = document.createElement('span');
+                         streamerBadge.textContent = '⚡';
+                         streamerBadge.title = 'Streamer';
+                         streamerBadge.className = 'badge';
+                         badgesDiv.appendChild(streamerBadge);
+                    }
+                });
+            }
+
+            messageElement.appendChild(badgesDiv);
+            messageElement.appendChild(usernameSpan);
+            messageElement.appendChild(textSpan);
+
+            chatContainer.appendChild(messageElement);
+
+            
+            setTimeout(() => {
+                messageElement.classList.add('fading');
+                setTimeout(() => {
+                    if (chatContainer.contains(messageElement)) {
+                        chatContainer.removeChild(messageElement);
+                    }
+                }, 1000);
+            }, messageDuration * 1000); 
+        }
+
+        // Inicia la conexión
+        connectToTwitch();
+    </script>
+
+</body>
+</html>
